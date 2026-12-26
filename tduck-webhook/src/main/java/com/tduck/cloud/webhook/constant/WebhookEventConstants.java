@@ -26,6 +26,17 @@ public interface WebhookEventConstants {
 
 
     /**
+     * 达到最大尝试次数仍失败，不再自动重试
+     */
+    String WEBHOOK_EVENT_STATUS_DEAD = "dead";
+
+    /**
+     * 单条事件最多 HTTP 尝试次数：首次异步发送 3 次 + 定时补偿最多再补 3 次
+     */
+    int WEBHOOK_EVENT_MAX_RETRY_TIMES = 6;
+
+
+    /**
      * webhook配置来源 表单
      */
     String WEBHOOK_CONFIG_SOURCE_TYPE_FORM = "form";
