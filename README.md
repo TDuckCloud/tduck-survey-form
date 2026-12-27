@@ -137,3 +137,41 @@ TDuck 是一款企业级表单与数据采集平台，支持拖拽式表单设�
 MIT License
 
 
+---
+
+## 我的改造说明
+
+> 本仓库 fork 自 [TDuckCloud/tduck-survey-form](https://github.com/TDuckCloud/tduck-survey-form)，原项目为 MIT License。本文档上方的原始 README、LICENSE 与原作者信息均完整保留。以下改造由 `FourVisions` 在分支 `feature/my-business-improvement` 上完成。
+
+### 改造背景
+
+原项目在表单数据新增/修改/删除时会通过 Webhook 推送事件：事件先写入 `webhook_event` 表，再在同一个 `@Async` 线程内用 Spring Retry 最多重试 3 次（约 0.4 秒内完成）。重试耗尽后事件永久停留在 `failed`；如果进程在事件入库后、发送前异常退出，事件会停留在 `pending`，同样无人处理。原代码 `AddWebhookEventListener` 中也留有 `// 先入库 后期考虑定时任务做补偿` 的注释。
+
+### 改动点
+
+- **开启定时任务**：`tduck-api/.../TduckApiApplication.java` 增加 `@EnableScheduling`；`tduck-webhook/.../constant/WebhookEventConstants.java` 新增终态 `dead` 与最大尝试次数常量 `WEBHOOK_EVENT_MAX_RETRY_TIMES = 6`；
+- **新增补偿任务**：`tduck-webhook/.../service/task/WebhookEventRetryTask.java`，每 30 秒扫描 `status in (pending, failed)`、`retry_times < 6` 且 `update_time` 早于 30 秒前的事件（每轮最多 20 条），按 `webhookConfigId` 读取最新配置并复用现有 `WebhookSenderService.sendWebhook()` 重新投递；
+- **终态处理**：`WebhookSenderService.java` 在重试结束后若仍失败且 `retryTimes >= 6` 则标记为 `dead`；补偿任务发现配置不存在或未启用时也标记为 `dead`；
+- **单元测试**：`WebhookEventRetryTaskTest.java`（4 个用例，Mockito），覆盖配置启用/禁用/不存在/无事件四个分支。
+
+### 技术取舍
+
+- **不引入 MQ / Redis**：项目本身未使用 Redis，保持单体架构；`webhook_event` 表本身可作为持久化事件表，直接在上面做补偿；
+- **不改表结构**：复用 `webhook_event` 已有的 `status / retry_times / last_error / update_time` 字段，`dead` 作为新的状态值写入 `status`；
+- **复用既有发送器**：补偿任务不重写 HTTP 发送与重试逻辑，保持状态更新口径一致；
+- **扫描窗口**：只处理 `update_time` 早于 30 秒前的事件，避免与首次异步发送并发；当前按单实例部署设计。
+
+### 验证方式
+
+- 本地 mock Webhook 接收端 + MySQL 观察 `webhook_event`，覆盖 6 个场景：正常成功、失败后由补偿恢复、卡住的 pending 被补偿、永远失败进入 `dead`、配置被禁用进入 `dead`、配置不存在进入 `dead`；
+- 单元测试：`mvn -pl tduck-webhook -am test`（4 个用例通过）；
+- 详细步骤、数据与日志见 [docs/improvement-log.md](docs/improvement-log.md)。
+
+### 已知限制
+
+- 投递语义为“至少一次”，可能重复投递，下游需按事件 id 幂等；
+- 定时任务无分布式锁，多实例部署可能重复发送；
+- 补偿为固定 30 秒扫描周期，没有逐次递增的退避；
+- 其余限制见 [docs/improvement-log.md](docs/improvement-log.md) 第 5 节。
+
+
