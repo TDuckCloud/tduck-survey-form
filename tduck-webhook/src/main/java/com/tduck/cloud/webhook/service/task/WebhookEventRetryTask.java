@@ -67,7 +67,10 @@ public class WebhookEventRetryTask {
         for (WebhookEventEntity event : events) {
             WebhookConfigEntity config = webhookConfigService.getById(event.getWebhookConfigId());
             if (ObjectUtil.isNull(config) || BooleanUtil.isFalse(config.getEnabled())) {
-                log.warn("Webhook 配置不存在或未启用, 跳过事件 id={}, configId={}", event.getId(), event.getWebhookConfigId());
+                log.warn("Webhook 配置不存在或未启用, 标记事件为 dead, id={}, configId={}", event.getId(), event.getWebhookConfigId());
+                event.setStatus(WebhookEventConstants.WEBHOOK_EVENT_STATUS_DEAD);
+                event.setUpdateTime(LocalDateTime.now());
+                webhookEventService.updateById(event);
                 continue;
             }
             log.info("Webhook 补偿重试事件 id={}, eventType={}, 已尝试次数={}", event.getId(), event.getEventType(), event.getRetryTimes());

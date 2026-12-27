@@ -73,6 +73,16 @@ public class WebhookSenderService {
                 },
                 // RecoveryCallback 异常回调方法
                 retryContext -> false);
+        // 达到最大尝试次数仍失败，标记为终态 dead，后续补偿任务不再处理
+        Integer retryTimes = webhookEvent.getRetryTimes();
+        if (WebhookEventConstants.WEBHOOK_EVENT_STATUS_FAILED.equals(webhookEvent.getStatus())
+                && retryTimes != null
+                && retryTimes >= WebhookEventConstants.WEBHOOK_EVENT_MAX_RETRY_TIMES) {
+            webhookEvent.setStatus(WebhookEventConstants.WEBHOOK_EVENT_STATUS_DEAD);
+            webhookEvent.setUpdateTime(LocalDateTimeUtil.now());
+            webhookEventService.updateById(webhookEvent);
+            log.warn("Webhook 事件达到最大尝试次数, 标记为 dead, id={}, retryTimes={}", webhookEvent.getId(), retryTimes);
+        }
     }
 
 
